@@ -43,6 +43,16 @@ class VoiceViewModelTest {
     }
 
     @Test
+    fun deletingTheSelectedVoiceFallsBackToStandard() = runBlocking {
+        val settings = FakeSettings().apply { value = value.copy(selectedVoiceId = "sanjay") }
+        val vm = viewModel(settings = settings)
+        vm.deleteNow("other")
+        assertThat(settings.value.selectedVoiceId).isEqualTo("sanjay")
+        vm.deleteNow("sanjay")
+        assertThat(settings.value.selectedVoiceId).isNull()
+    }
+
+    @Test
     fun localDraftKeepsTheVoiceOnThePhoneWhenTheServerIsMissing() {
         val draft = com.multilingualbookreader.voice.BackendVoiceCloningEngine.localDraft("id", "Amma", 1)
         assertThat(draft.status).isEqualTo(VoiceStatus.DRAFT)

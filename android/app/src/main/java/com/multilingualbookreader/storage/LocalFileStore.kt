@@ -60,16 +60,7 @@ class LocalFileStore @Inject constructor(
     private fun mimeForVoiceSample(file: File): String {
         val head = ByteArray(12)
         val read = file.inputStream().use { it.read(head) }
-        val prefix = if (read > 0) head.copyOf(read) else ByteArray(0)
-        val ascii = prefix.decodeToString()
-        return when {
-            prefix.size >= 8 && ascii.substring(4, 8) == "ftyp" -> "audio/mp4"
-            prefix.size >= 4 && ascii.startsWith("RIFF") -> "audio/wav"
-            file.extension.equals("mp3", ignoreCase = true) -> "audio/mpeg"
-            file.extension.equals("wav", ignoreCase = true) && !ascii.startsWith("RIFF") -> "audio/mp4"
-            file.extension.equals("m4a", ignoreCase = true) || file.extension.equals("mp4", ignoreCase = true) -> "audio/mp4"
-            else -> "audio/mp4"
-        }
+        return sniffVoiceMime(if (read > 0) head.copyOf(read) else ByteArray(0), file.extension)
     }
 
     fun deleteBookFiles(bookId: String) {
@@ -81,4 +72,20 @@ class LocalFileStore @Inject constructor(
     }
 
     private fun dir(name: String): File = File(context.filesDir, name).apply { mkdirs() }
+}
+
+/**
+ * Picks a playable MIME type from a sample's first bytes. Compares raw bytes,
+ * because decoding binary audio as text can change its length.
+ */
+internal fun sniffVoiceMime(head: ByteArray, extension: String): String {
+    fun matches(offset: Int, tag: String): Boolean =
+        head.size >= offset + tag.length &&
+            tag.indices.all { head[offset + it] == tag[it].code.toByte() }
+    return when {
+        matches(4, "ftyp") -> "audio/mp4"
+        matches(0, "RIFF") -> "audio/wav"
+        matches(0, "ID3") || extension.equals("mp3", ignoreCase = true) -> "audio/mpeg"
+        else -> "audio/mp4"
+    }
 }

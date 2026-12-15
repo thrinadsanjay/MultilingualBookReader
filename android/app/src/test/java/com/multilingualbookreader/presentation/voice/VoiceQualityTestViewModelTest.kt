@@ -56,6 +56,17 @@ class VoiceQualityTestViewModelTest {
         assertThat(vm.ui.value.message).contains("recording")
     }
 
+    @Test
+    fun aSampleThatCannotPlayShowsAMessageInsteadOfCrashing() = runBlocking {
+        val files = LocalFileStore(ApplicationProvider.getApplicationContext())
+        files.saveVoiceSample("mine", 0, "broken".toByteArray())
+        val preview = FakePreview(fail = true)
+        val vm = viewModel(FakeTts(), preview, files)
+        vm.playNow("Welcome to my book reader.", SupportedLanguage.ENGLISH, draftVoice())
+        assertThat(vm.ui.value.playingLanguage).isNull()
+        assertThat(vm.ui.value.message).contains("Could not play")
+    }
+
     private fun viewModel(
         tts: FakeTts,
         preview: FakePreview,
@@ -96,10 +107,11 @@ class VoiceQualityTestViewModelTest {
         }
     }
 
-    private class FakePreview : SpeechPreviewPlayer {
+    private class FakePreview(private val fail: Boolean = false) : SpeechPreviewPlayer {
         var played: ByteArray? = null
         var mime: String? = null
         override fun play(bytes: ByteArray, mimeType: String, onFinished: () -> Unit) {
+            if (fail) error("prepare failed")
             played = bytes
             mime = mimeType
         }
