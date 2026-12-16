@@ -41,3 +41,6 @@ jobs:
       - name: Core JVM tests
         working-directory: android
         run: ./gradlew :core:test --no-daemon
+      - name: App unit tests
+        working-directory: android
+        run: ./gradlew :app:testDebugUnitTest --no-daemon

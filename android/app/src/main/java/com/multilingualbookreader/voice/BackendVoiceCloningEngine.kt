@@ -13,6 +13,7 @@ import com.multilingualbookreader.storage.LocalFileStore
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
@@ -77,7 +78,10 @@ class BackendVoiceCloningEngine @Inject constructor(
             voices.delete(localId)
             files.deleteVoiceSamples(localId)
             profile
-        }.getOrElse { local }
+        }.getOrElse { error ->
+            if (error is CancellationException) throw error
+            local
+        }
     }
 
     companion object {

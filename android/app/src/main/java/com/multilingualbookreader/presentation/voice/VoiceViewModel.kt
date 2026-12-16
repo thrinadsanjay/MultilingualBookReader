@@ -181,7 +181,14 @@ class VoiceViewModel @Inject constructor(
     }
 
     fun delete(id: String) {
-        viewModelScope.launch { cloning.deleteVoice(id) }
+        viewModelScope.launch { deleteNow(id) }
+    }
+
+    internal suspend fun deleteNow(id: String) {
+        cloning.deleteVoice(id)
+        settings.update { current ->
+            if (current.selectedVoiceId == id) current.copy(selectedVoiceId = null) else current
+        }
     }
 
     fun select(profile: VoiceProfile) {
@@ -263,11 +270,21 @@ class VoiceQualityTestViewModel @Inject constructor(
         if (profile.usesOnDeviceRecording()) {
             val sample = files.latestVoiceSample(profile.id)
             if (sample != null) {
-                preview.play(sample.first, sample.second) {
+                val started = runCatching {
+                    preview.play(sample.first, sample.second) {
+                        _ui.value = _ui.value.copy(
+                            playingLanguage = null,
+                            message = "Finished your ${profile.name} recording.",
+                        )
+                    }
+                }
+                if (started.isFailure) {
+                    preview.stop()
                     _ui.value = _ui.value.copy(
                         playingLanguage = null,
-                        message = "Finished your ${profile.name} recording.",
+                        message = "Could not play your ${profile.name} recording. Record it again on the Voice screen.",
                     )
+                    return
                 }
                 _ui.value = _ui.value.copy(
                     playingLanguage = language,
