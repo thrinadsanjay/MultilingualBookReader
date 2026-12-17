@@ -1,7 +1,18 @@
 name: play-internal
 on:
   workflow_dispatch:
+    inputs:
+      release_status:
+        description: >-
+          Release status. Use "draft" until the app has passed its first Play review; Play rejects
+          any other status on a draft app. Switch to "completed" afterwards so testers get it at once.
+        type: choice
+        options: [draft, completed]
+        default: completed
   push:
+    branches: [main]
+    paths:
+      - "android/app/build.gradle.kts"
     tags:
       - "v*-play"
 
@@ -10,34 +21,69 @@ on:
 jobs:
   publish:
     runs-on: ubuntu-latest
+    concurrency:
+      group: play-internal
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
-      - name: Check release secrets
+        with:
+          fetch-depth: 2
+      - name: Decide what to do
         id: gate
         env:
           SERVICE_ACCOUNT: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
           KEYSTORE: ${{ secrets.PLAY_KEYSTORE_BASE64 }}
+          EVENT: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
         run: |
-          if [ -n "$SERVICE_ACCOUNT" ] && [ -n "$KEYSTORE" ]; then
-            echo "ready=true" >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+          # A push to main only publishes when versionCode changed: Play refuses a version code it
+          # has already seen, and most edits to build.gradle.kts are not releases.
+          if [ "$EVENT" = "push" ] && [ "$REF_TYPE" = "branch" ]; then
+            if ! git diff HEAD^ HEAD -- android/app/build.gradle.kts | grep -qE '^\+\s*versionCode'; then
+              echo "versionCode unchanged; nothing to publish."
+              echo "build=false" >> "$GITHUB_OUTPUT"
+              echo "upload=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+          if [ -z "$KEYSTORE" ]; then
+            echo "::warning::Add PLAY_KEYSTORE_BASE64 (and its passwords) to build a signed bundle."
+            echo "build=false" >> "$GITHUB_OUTPUT"
+            echo "upload=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "build=true" >> "$GITHUB_OUTPUT"
+          if [ -n "$SERVICE_ACCOUNT" ]; then
+            echo "upload=true" >> "$GITHUB_OUTPUT"
           else
-            echo "ready=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::Add PLAY_SERVICE_ACCOUNT_JSON and PLAY_KEYSTORE_BASE64 to publish to Play."
+            # The signed bundle is still kept as a run artifact, which is what the first, manual
+            # upload in Play Console needs.
+            echo "::warning::Add PLAY_SERVICE_ACCOUNT_JSON to upload to Play automatically. The signed bundle is attached to this run."
+            echo "upload=false" >> "$GITHUB_OUTPUT"
           fi
       - uses: actions/setup-java@v4
-        if: steps.gate.outputs.ready == 'true'
+        if: steps.gate.outputs.build == 'true'
         with:
           distribution: temurin
           java-version: "17"
       - uses: android-actions/setup-android@v3
-        if: steps.gate.outputs.ready == 'true'
+        if: steps.gate.outputs.build == 'true'
+        with:
+          # `tools` was removed from the SDK repository and fails the default package list.
+          packages: platform-tools
+      - name: Point Gradle at the SDK
+        if: steps.gate.outputs.build == 'true'
+        run: |
+          test -n "$ANDROID_HOME"
+          printf 'sdk.dir=%s\n' "$ANDROID_HOME" > android/local.properties
       - name: Restore keystore
-        if: steps.gate.outputs.ready == 'true'
+        if: steps.gate.outputs.build == 'true'
         env:
           KEYSTORE: ${{ secrets.PLAY_KEYSTORE_BASE64 }}
         run: echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/upload.jks"
       - name: Build signed bundle
-        if: steps.gate.outputs.ready == 'true'
+        if: steps.gate.outputs.build == 'true'
         working-directory: android
         env:
           BOOKREADER_KEYSTORE_PATH: ${{ runner.temp }}/upload.jks
@@ -45,16 +91,32 @@ jobs:
           BOOKREADER_KEY_ALIAS: ${{ secrets.PLAY_KEY_ALIAS }}
           BOOKREADER_KEY_PASSWORD: ${{ secrets.PLAY_KEY_PASSWORD }}
           BOOKREADER_API_BASE_URL: ${{ secrets.BOOKREADER_API_BASE_URL }}
-        run: ./gradlew :app:bundleRelease --no-daemon
+        run: |
+          set -euo pipefail
+          ./gradlew :app:bundleRelease --no-daemon
+          # Fail here rather than at Play if the keystore secrets did not reach the signing config.
+          jarsigner -verify app/build/outputs/bundle/release/app-release.aab | grep -q "jar verified"
+      - name: Keep the signed bundle
+        if: steps.gate.outputs.build == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: svara-release-aab
+          path: |
+            android/app/build/outputs/bundle/release/app-release.aab
+            android/app/build/outputs/mapping/release/mapping.txt
+          retention-days: 30
       - name: Upload to internal testing
-        if: steps.gate.outputs.ready == 'true'
+        if: steps.gate.outputs.upload == 'true'
         uses: r0adkll/upload-google-play@v1
         with:
           serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
           packageName: com.multilingualbookreader
           releaseFiles: android/app/build/outputs/bundle/release/app-release.aab
+          mappingFile: android/app/build/outputs/mapping/release/mapping.txt
           track: internal
-          status: completed
+          # Pushes default to "completed"; set the PLAY_RELEASE_STATUS variable to "draft" while the
+          # app is still a draft in Play Console.
+          status: ${{ inputs.release_status || vars.PLAY_RELEASE_STATUS || 'completed' }}
       - name: Remove keystore
-        if: always() && steps.gate.outputs.ready == 'true'
+        if: always() && steps.gate.outputs.build == 'true'
         run: rm -f "$RUNNER_TEMP/upload.jks"
