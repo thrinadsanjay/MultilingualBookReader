@@ -160,32 +160,53 @@ Check for updates just opens the Play listing.
 ## Publishing to Google Play
 
 `.github/workflows/play-internal.yml` builds a signed bundle and uploads it to the internal testing
-track. Everything below the line is already done in this repo; everything above it needs a human
-with a Play Console account.
+track. It runs when a push to `main` changes `versionCode`, when a `v*-play` tag is pushed, and from
+**Actions → play-internal → Run workflow**. With only the keystore secrets set it still builds the
+signed bundle and attaches it to the run as `svara-release-aab`; with the service account added it
+also uploads to Play.
 
 ### What only you can do
 
-1. **Create a Play Console developer account** (one-time 25 USD, plus identity and, for individual
-   accounts, D-U-N-S-free personal verification). CI cannot create or pay for this.
+1. **Create a Play Console developer account** at play.google.com/console (one-time 25 USD and
+   identity verification). CI cannot create or pay for this.
 2. **Create the app** named **Svara** with package name `com.multilingualbookreader`. The package
    name is permanent and deliberately unchanged by the rename: changing it would orphan every
-   existing install. Check that the name "Svara" is free on Play before committing to the listing.
-3. **Generate an upload key** and keep it somewhere safe — losing it means you cannot ship updates:
+   existing install.
+3. **Generate an upload key** and keep it somewhere safe; losing it means a support request to
+   Google before you can ship again:
    `keytool -genkeypair -v -keystore upload.jks -keyalg RSA -keysize 2048 -validity 10000 -alias upload`
-4. **Create a Google Cloud service account**, grant it release permissions in Play Console, and
-   download its JSON key.
-5. **Add repository secrets**: `PLAY_SERVICE_ACCOUNT_JSON`, `PLAY_KEYSTORE_BASE64`
-   (`base64 -w0 upload.jks`), `PLAY_KEYSTORE_PASSWORD`, `PLAY_KEY_ALIAS`, `PLAY_KEY_PASSWORD`, and
-   `BOOKREADER_API_BASE_URL` pointing at your deployed backend.
-6. **Complete the Play Console forms**: store listing, content rating questionnaire, target
-   audience, and the Data safety form. This app collects **camera images** (scanned pages) and
-   **audio recordings** (voice samples, only when a voice profile is created); both are processed
-   through your own backend, so declare them accordingly.
-7. **Host a privacy policy** at a public URL and paste it into the listing. Play requires one
-   because the app requests camera and microphone access.
-8. **Run closed testing.** Personal developer accounts created after November 2023 must run a closed
-   test with at least 12 testers for 14 continuous days before production access is granted.
-   Internal testing installs immediately and is enough for your own devices.
+4. **Add the signing secrets** under GitHub → Settings → Secrets and variables → Actions:
+   `PLAY_KEYSTORE_BASE64` (`base64 -w0 upload.jks`), `PLAY_KEYSTORE_PASSWORD`, `PLAY_KEY_ALIAS`
+   (`upload`), `PLAY_KEY_PASSWORD`, and `BOOKREADER_API_BASE_URL` pointing at your deployed backend.
+5. **Do the first upload by hand.** Play's API cannot upload to an app that has never had a bundle.
+   Run the workflow once, download `svara-release-aab` from the run, and in Play Console go to
+   **Test and release → Testing → Internal testing → Create new release**, accept Play App Signing,
+   and upload `app-release.aab`.
+6. **Create a service account for CI.** In Google Cloud Console, enable the *Google Play Android
+   Developer API*, create a service account, and download a JSON key. In Play Console → **Users and
+   permissions → Invite new users**, invite the service account's email with *Release apps to
+   testing tracks* for Svara. Save the JSON as the `PLAY_SERVICE_ACCOUNT_JSON` secret.
+7. **Set the release status while the app is a draft.** Until the app has passed its first review,
+   Play only accepts draft releases. Add a repository *variable* (not secret)
+   `PLAY_RELEASE_STATUS=draft`, and press *Roll out* in Play Console after each upload. Delete the
+   variable once the app is no longer a draft, and uploads go to testers on their own.
+8. **Add yourself as a tester.** Internal testing → Testers → create an email list with the Google
+   account on your phone, then open the opt-in link on the phone and accept.
+9. **Uninstall the sideloaded test build first.** GitHub test builds are signed with the debug key
+   and Play builds with Play's key, so Android will not let one update the other. Uninstalling
+   deletes the app's local library and voices. Then install Svara from the Play opt-in link.
+10. **Complete the Play Console forms**: store listing, content rating questionnaire, target
+    audience, and the Data safety form. This app collects **camera images** (scanned pages) and
+    **audio recordings** (voice samples, only when a voice profile is created); both are processed
+    through your own backend, so declare them accordingly.
+11. **Host a privacy policy** at a public URL and paste it into the listing. Play requires one
+    because the app requests camera and microphone access.
+12. **Run closed testing** before production. Personal developer accounts created after November
+    2023 must run a closed test with at least 12 testers for 14 continuous days before production
+    access is granted. Internal testing installs immediately and is enough for your own devices.
+
+To ship an update to testers, bump `versionCode` in `android/app/build.gradle.kts` and merge to
+`main`. Play refuses a version code it has already seen.
 
 ### Already handled in this repo
 
